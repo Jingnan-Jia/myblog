@@ -25,22 +25,29 @@ const img=document.getElementById('img'), tip=document.getElementById('tip');
 
 async function resolveSession(){
   if(session) return session;
-  // 无参数：优先读 latest.json；读不到或 409 后备是列目录找 latest_*.json
+  // 无参数：拉取 latest.json + 所有 latest_*.json，取 ts 最大的（latest.json 是旧文件可能过期）
   const listUrl=`${SUPABASE}/storage/v1/object/list/public_files`;
+  let best=null, bestTs=-1;
+  const candidates=['latest.json'];
   try{
-    let r=await fetch(`${SUPABASE}/storage/v1/object/public/public_files/captcha/latest.json?t=${Date.now()}`);
-    if(r.ok){ const j=await r.json(); if(j.session) return j.session; }
-    r=await fetch(listUrl,{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({prefix:'captcha/',limit:100,sortBy:{column:'name',order:'desc'}})});
+    const r=await fetch(listUrl,{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({prefix:'captcha/',limit:100})});
     if(r.ok){
-      const names=(await r.json()).map(e=>e.name).filter(n=>/^latest_\d+\.json$/.test(n));
-      if(names.length){
-        const j=await (await fetch(`${SUPABASE}/storage/v1/object/public/public_files/captcha/${names[0]}?t=${Date.now()}`)).json();
-        if(j.session) return j.session;
-      }
+      (await r.json()).forEach(e=>{
+        if(/^latest(_\d+)?\.json$/.test(e.name)) candidates.push(e.name);
+      });
     }
   }catch(e){}
-  return null;  // 主循环会 5 秒后重试
+  for(const n of candidates){
+    try{
+      const r=await fetch(`${SUPABASE}/storage/v1/object/public/public_files/captcha/${n}?t=${Date.now()}`);
+      if(r.ok){
+        const j=await r.json();
+        if(j.session && (j.ts||0)>bestTs){ bestTs=j.ts||0; best=j.session; }
+      }
+    }catch(e){}
+  }
+  return best;
 }
 
 async function loadMeta(){
@@ -111,6 +118,8 @@ img.onclick=async e=>{
       try{ await loadMeta().then(loadImage); }catch(e){ tip.textContent='加载失败: '+e.message; }
     }else if(!s){
       tip.textContent='等待新截图上传...';
+    }else{
+      tip.textContent='等待新截图上传... (session: '+s.slice(0,8)+')';
     }
     await new Promise(res=>setTimeout(res,5000));
   }
