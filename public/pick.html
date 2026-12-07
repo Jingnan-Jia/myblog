@@ -22,6 +22,21 @@ const ANON='sb_publishable_Ise0XJh8cyDWOGl1DLzwbg_0N4FZaxk';
 const qs=new URLSearchParams(location.search);
 let session=qs.get('s')||'';
 const img=document.getElementById('img'), tip=document.getElementById('tip');
+const dbg=document.getElementById('sess');
+let clicks=[];
+function debug(msg){ console.log('[pick]', msg); dbg.textContent='[debug] '+msg; }
+
+async function fetchDebug(url, opts){
+  // 带诊断的 fetch：失败时把状态码/异常显示在页面上
+  try{
+    const r=await fetch(url, opts);
+    if(!r.ok) debug('HTTP '+r.status+' <- '+url.split('/public_files/')[1]);
+    return r;
+  }catch(e){
+    debug('FETCH异常: '+e.message+' <- '+url.split('/public_files/')[1]);
+    throw e;
+  }
+}
 
 async function resolveSession(){
   if(session) return session;
@@ -51,22 +66,23 @@ async function resolveSession(){
 }
 
 async function loadMeta(){
-  // 轮询 meta.json，直到出现（公司侧上传完成）
+  // 轮询 meta.json，直到出现（公司侧上传完成）；失败原因实时显示在页面上
+  let lastErr='';
   for(let i=0;i<300;i++){
     try{
-      const r=await fetch(`${SUPABASE}/storage/v1/object/public/public_files/captcha/${session}/meta.json?t=${Date.now()}`);
+      const r=await fetchDebug(`${SUPABASE}/storage/v1/object/public/public_files/captcha/${session}/meta.json?t=${Date.now()}`);
       if(r.ok) return await r.json();
-    }catch(e){}
-    tip.textContent='等待截图上传... ('+i+')';
+      lastErr='HTTP '+r.status;
+    }catch(e){ lastErr=e.message; }
+    tip.textContent='等待截图上传... ('+i+') 原因: '+lastErr;
     await new Promise(res=>setTimeout(res,3000));
   }
-  throw new Error('timeout');
+  throw new Error('timeout: '+lastErr);
 }
-
 async function loadImage(meta){
   const parts=[];
   for(let i=1;i<=meta.parts;i++){
-    const r=await fetch(`${SUPABASE}/storage/v1/object/public/public_files/captcha/${session}/${String(i).padStart(2,'0')}.part?t=${Date.now()}`);
+    const r=await fetchDebug(`${SUPABASE}/storage/v1/object/public/public_files/captcha/${session}/${String(i).padStart(2,'0')}.part?t=${Date.now()}`);
     if(!r.ok) throw new Error('part '+i+' HTTP '+r.status);
     parts.push(await r.text());  // base64 文本
   }
@@ -79,6 +95,7 @@ async function loadImage(meta){
   img.style.display='inline-block';
   tip.textContent='请点击第 1 下（起点）';
 }
+
 img.onclick=async e=>{
   const r=img.getBoundingClientRect();
   const sx=img.naturalWidth/r.width, sy=img.naturalHeight/r.height;
@@ -105,7 +122,6 @@ img.onclick=async e=>{
     }
   }
 };
-
 (async()=>{
   // 主循环：每 5 秒检测最新 session，发现变化就自动换图（无需手动刷新）
   let current=null;
@@ -115,11 +131,12 @@ img.onclick=async e=>{
       current=s;
       document.getElementById('sess').textContent='session: '+s;
       clicks=[];
-      try{ await loadMeta().then(loadImage); }catch(e){ tip.textContent='加载失败: '+e.message; }
+      try{ await loadMeta().then(loadImage); }
+      catch(e){ tip.textContent='加载失败: '+e.message+'，5秒后重试'; current=null; } // 失败后清 current，允许重试
     }else if(!s){
       tip.textContent='等待新截图上传...';
-    }else{
-      tip.textContent='等待新截图上传... (session: '+s.slice(0,8)+')';
+    }else if(img.style.display==='none'){
+      tip.textContent='等待截图上传... (session: '+s.slice(0,8)+')';
     }
     await new Promise(res=>setTimeout(res,5000));
   }
