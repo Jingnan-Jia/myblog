@@ -1,0 +1,109 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>验证码点击</title>
+<style>
+body{background:#222;color:#eee;font-family:sans-serif;text-align:center;margin:0;padding:10px}
+#img{cursor:crosshair;border:2px solid #555;max-width:100%;max-height:80vh}
+#tip{font-size:18px;color:#4cf;margin:10px}
+#sess{font-size:12px;color:#888;margin-bottom:6px;word-break:break-all}
+</style>
+</head>
+<body>
+<div id="sess"></div>
+<h2>第一下点击=特征当前位置，第二下点击=特征应到的位置</h2>
+<div id="tip">正在加载...</div>
+<img id="img" style="display:none">
+<script>
+const SUPABASE='https://ivifcynxrdvsuhnxpcds.supabase.co';
+const ANON='sb_publishable_Ise0XJh8cyDWOGl1DLzwbg_0N4FZaxk';
+const qs=new URLSearchParams(location.search);
+let session=qs.get('s')||'';
+const img=document.getElementById('img'), tip=document.getElementById('tip');
+
+async function resolveSession(){
+  if(session) return session;
+  // 无参数：优先读 latest.json；409 后备方案是列目录找 latest_*.json 里 ts 最大的
+  const listUrl=`${SUPABASE}/storage/v1/object/list/public_files`;
+  for(let i=0;i<300;i++){
+    try{
+      let r=await fetch(`${SUPABASE}/storage/v1/object/public/public_files/captcha/latest.json?t=${Date.now()}`);
+      if(r.ok){ const j=await r.json(); if(j.session) return j.session; }
+      // 兜底：列出 latest_*.json
+      r=await fetch(listUrl,{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({prefix:'captcha/',limit:100,sortBy:{column:'name',order:'desc'}})});
+      if(r.ok){
+        const names=(await r.json()).map(e=>e.name).filter(n=>/^latest_\d+\.json$/.test(n));
+        if(names.length){
+          const j=await (await fetch(`${SUPABASE}/storage/v1/object/public/public_files/captcha/${names[0]}?t=${Date.now()}`)).json();
+          if(j.session) return j.session;
+        }
+      }
+    }catch(e){}
+    tip.textContent='等待新截图上传... ('+i+')';
+    await new Promise(res=>setTimeout(res,3000));
+  }
+  throw new Error('等待 session 超时');
+}
+
+async function loadMeta(){
+  // 轮询 meta.json，直到出现（公司侧上传完成）
+  for(let i=0;i<300;i++){
+    try{
+      const r=await fetch(`${SUPABASE}/storage/v1/object/public/public_files/captcha/${session}/meta.json?t=${Date.now()}`);
+      if(r.ok) return await r.json();
+    }catch(e){}
+    tip.textContent='等待截图上传... ('+i+')';
+    await new Promise(res=>setTimeout(res,3000));
+  }
+  throw new Error('timeout');
+}
+
+async function loadImage(meta){
+  const parts=[];
+  for(let i=1;i<=meta.parts;i++){
+    const r=await fetch(`${SUPABASE}/storage/v1/object/public/public_files/captcha/${session}/${String(i).padStart(2,'0')}.part?t=${Date.now()}`);
+    if(!r.ok) throw new Error('part '+i+' HTTP '+r.status);
+    parts.push(await r.text());  // base64 文本
+  }
+  const b64=parts.join('');
+  const bin=atob(b64);
+  const bytes=new Uint8Array(bin.length);
+  for(let i=0;i<bin.length;i++) bytes[i]=bin.charCodeAt(i);
+  const blob=new Blob([bytes],{type:'image/png'});
+  img.src=URL.createObjectURL(blob);
+  img.style.display='inline-block';
+  tip.textContent='请点击第 1 下（起点）';
+}img.onclick=async e=>{
+  const r=img.getBoundingClientRect();
+  const sx=img.naturalWidth/r.width, sy=img.naturalHeight/r.height;
+  clicks.push([(e.clientX-r.left)*sx,(e.clientY-r.top)*sy]);
+  if(clicks.length===1){
+    tip.textContent='已记录起点，请点击第 2 下（终点）';
+  }else{
+    tip.textContent='提交中...';
+    try{
+      const resp=await fetch(`${SUPABASE}/rest/v1/captcha_clicks`,{
+        method:'POST',
+        headers:{'apikey':ANON,'Authorization':'Bearer '+ANON,'Content-Type':'application/json','Prefer':'return=representation'},
+        body:JSON.stringify({session:session,clicks:clicks})
+      });
+      if(resp.ok){
+        tip.textContent='已提交: 起点('+clicks[0].map(v=>v.toFixed(0))+') 终点('+clicks[1].map(v=>v.toFixed(0))+') 差值='+(clicks[1][0]-clicks[0][0]).toFixed(1)+'px';
+      }else{
+        tip.textContent='提交失败 HTTP '+resp.status+'，请重试';
+        clicks=[];
+      }
+    }catch(err){
+      tip.textContent='网络错误: '+err.message;
+      clicks=[];
+    }
+  }
+};
+
+(async()=>{ try{ session=await resolveSession(); document.getElementById('sess').textContent='session: '+session; await loadMeta().then(loadImage);}catch(e){tip.textContent='加载失败: '+e.message;} })();
+</script>
+</body>
+</html>
