@@ -122,6 +122,7 @@ img.onclick=async e=>{
     }
   }
 };
+
 (async()=>{
   // 主循环：每 5 秒检测最新 session，发现变化就自动换图（无需手动刷新）
   let current=null;
@@ -129,6 +130,7 @@ img.onclick=async e=>{
     const s=await resolveSession();
     if(s && s!==current){
       current=s;
+      session=s;  // 关键：把解析出的 session 赋回全局变量，loadMeta/loadImage 都用它
       document.getElementById('sess').textContent='session: '+s;
       clicks=[];
       try{ await loadMeta().then(loadImage); }
