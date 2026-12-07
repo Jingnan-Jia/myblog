@@ -30,7 +30,7 @@ async function resolveSession(){
   let best=null, bestTs=-1;
   const candidates=['latest.json'];
   try{
-    const r=await fetch(listUrl,{method:'POST',headers:{'Content-Type':'application/json'},
+    const r=await fetch(listUrl,{method:'POST',headers:{'Content-Type':'application/json','apikey':ANON,'Authorization':'Bearer '+ANON},
       body:JSON.stringify({prefix:'captcha/',limit:100})});
     if(r.ok){
       (await r.json()).forEach(e=>{
