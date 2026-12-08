@@ -76,6 +76,7 @@ async function init(){
   stage.style.width=bg.clientWidth+'px';
   fg.style.display='block';
   fg.style.left=(manifest.fg_x*scale)+'px';
+  fg.style.top = manifest.fg_y * scale+'px';
   fg.style.width=(manifest.w*scale)+'px';
   fg.style.height=(manifest.h*scale)+'px';
   tip.textContent='按住竖条拖到拼图对齐位置后松手';
