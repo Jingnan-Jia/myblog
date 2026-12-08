@@ -1,0 +1,140 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>验证码拖拽</title>
+<style>
+body{background:#222;color:#eee;font-family:sans-serif;text-align:center;margin:0;padding:8px;touch-action:none}
+#stage{position:relative;display:inline-block;border:2px solid #555;touch-action:none}
+#bg{display:block;max-width:100%}
+#fg{position:absolute;top:0;cursor:grab;touch-action:none;opacity:0.95;border:1px dashed #4cf;box-sizing:border-box}
+#tip{font-size:16px;color:#4cf;margin:8px}
+#sess{font-size:11px;color:#888;word-break:break-all}
+</style>
+</head>
+<body>
+<div id="sess"></div>
+<div id="tip">正在加载...</div>
+<div id="stage"><img id="bg"><div id="fg" style="display:none"><img id="fgimg" style="display:block;height:100%"></div></div>
+<script>
+const SUPABASE='https://ivifcynxrdvsuhnxpcds.supabase.co';
+const ANON='sb_publishable_Ise0XJh8cyDWOGl1DLzwbg_0N4FZaxk';
+const qs=new URLSearchParams(location.search);
+let session=qs.get('s')||'';
+const tip=document.getElementById('tip'), stage=document.getElementById('stage'),
+      bg=document.getElementById('bg'), fg=document.getElementById('fg'),
+      fgimg=document.getElementById('fgimg'), dbg=document.getElementById('sess');
+let manifest=null, scale=1, submitted=false;
+function debug(m){ dbg.textContent='[debug] '+m; }
+async function fetchDebug(url,opts){
+  try{ const r=await fetch(url,opts); if(!r.ok) debug('HTTP '+r.status+' <- '+(url.split('/public_files/')[1]||url)); return r; }
+  catch(e){ debug('FETCH异常: '+e.message); throw e; }
+}
+async function resolveSession(){
+  if(session) return session;
+  const listUrl=`${SUPABASE}/storage/v1/object/list/public_files`;
+  let best=null,bestTs=-1; const candidates=['latest.json'];
+  try{
+    const r=await fetch(listUrl,{method:'POST',headers:{'Content-Type':'application/json','apikey':ANON,'Authorization':'Bearer '+ANON},
+      body:JSON.stringify({prefix:'captcha/',limit:100})});
+    if(r.ok)(await r.json()).forEach(e=>{ if(/^latest(_\d+)?\.json$/.test(e.name)) candidates.push(e.name); });
+  }catch(e){}
+  for(const n of candidates){
+    try{ const r=await fetch(`${SUPABASE}/storage/v1/object/public/public_files/captcha/${n}?t=${Date.now()}`);
+      if(r.ok){ const j=await r.json(); if(j.session&&(j.ts||0)>bestTs){bestTs=j.ts||0;best=j.session;} } }catch(e){}
+  }
+  return best;
+}
+async function loadJson(name){
+  for(let i=0;i<200;i++){
+    try{ const r=await fetchDebug(`${SUPABASE}/storage/v1/object/public/public_files/captcha/${session}/${name}?t=${Date.now()}`);
+      if(r.ok) return await r.json(); }catch(e){}
+    tip.textContent='等待上传... ('+i+')';
+    await new Promise(res=>setTimeout(res,3000));
+  }
+  throw new Error(name+' timeout');
+}
+async function loadImage(name,parts){
+  const arr=[];
+  for(let i=1;i<=parts;i++){
+    const r=await fetchDebug(`${SUPABASE}/storage/v1/object/public/public_files/captcha/${session}/${name}/${String(i).padStart(2,'0')}.part?t=${Date.now()}`);
+    if(!r.ok) throw new Error(name+' part '+i+' HTTP '+r.status);
+    arr.push(await r.text());
+  }
+  const bin=atob(arr.join('')); const bytes=new Uint8Array(bin.length);
+  for(let i=0;i<bin.length;i++) bytes[i]=bin.charCodeAt(i);
+  return URL.createObjectURL(new Blob([bytes],{type:'image/png'}));
+}
+async function init(){
+  manifest=await loadJson('manifest.json');
+  debug('manifest ok, fg_x='+manifest.fg_x);
+  bg.src=await loadImage('bg',manifest.bg_parts);
+  fgimg.src=await loadImage('fg',manifest.fg_parts);
+  await Promise.all([bg.decode(), fgimg.decode()]);
+  scale=bg.clientWidth/manifest.W;
+  stage.style.width=bg.clientWidth+'px';
+  fg.style.display='block';
+  fg.style.left=(manifest.fg_x*scale)+'px';
+  fg.style.width=(manifest.w*scale)+'px';
+  fg.style.height=(manifest.h*scale)+'px';
+  tip.textContent='按住竖条拖到拼图对齐位置后松手';
+  bindDrag();
+}
+function evX(e){ const t=e.touches?e.touches[0]:e; const r=fg.getBoundingClientRect();
+  return (t.clientX-r.left)/scale + parseFloat(fg.style.left)/scale; }
+function clientX(e){
+  if(e.changedTouches&&e.changedTouches.length) return e.changedTouches[0].clientX;
+  if(e.touches&&e.touches.length) return e.touches[0].clientX;
+  return e.clientX;
+}
+function bindDrag(){
+  let startX=0, dragging=false, startLeft=0, startCX=0, curX=0;
+  const down=e=>{ if(submitted) return; dragging=true; startX=evX(e); startLeft=parseFloat(fg.style.left)/scale; startCX=clientX(e); curX=startX; e.preventDefault(); };
+  const move=e=>{ if(!dragging) return;
+    const delta=(clientX(e)-startCX)/scale;
+    curX=startX+delta;
+    const x=startLeft+delta;
+    const maxW=manifest.W-manifest.w;
+    fg.style.left=Math.max(0,Math.min(maxW,x))*scale+'px';
+    tip.textContent='位移: '+delta.toFixed(0)+'px';
+    e.preventDefault(); };
+  const up=async e=>{
+    if(!dragging||submitted) return; dragging=false;
+    const endX=curX;
+    const dx=endX-startX;
+    submitted=true;
+    tip.textContent='提交中... 位移 '+dx.toFixed(1)+'px';
+    try{
+      const resp=await fetch(`${SUPABASE}/rest/v1/captcha_clicks`,{
+        method:'POST',
+        headers:{'apikey':ANON,'Authorization':'Bearer '+ANON,'Content-Type':'application/json','Prefer':'return=representation'},
+        body:JSON.stringify({session:session,clicks:[[startX,0],[endX,0]]})
+      });
+      if(resp.ok) tip.textContent='已提交: 起点'+startX.toFixed(0)+' 终点'+endX.toFixed(0)+' 位移='+dx.toFixed(1)+'px';
+      else{ tip.textContent='提交失败 HTTP '+resp.status+'，请再拖一次'; submitted=false; }
+    }catch(err){ tip.textContent='网络错误: '+err.message; submitted=false; }
+    e.preventDefault();
+  };
+  fg.addEventListener('touchstart',down,{passive:false});
+  fg.addEventListener('touchmove',move,{passive:false});
+  fg.addEventListener('touchend',up,{passive:false});
+  fg.addEventListener('mousedown',down);
+  window.addEventListener('mousemove',move);
+  window.addEventListener('mouseup',up);
+}
+(async()=>{
+  let current=null;
+  for(;;){
+    const s=await resolveSession();
+    if(s&&s!==current){
+      current=s; session=s; debug('session: '+s);
+      try{ await init(); break; }
+      catch(e){ tip.textContent='加载失败: '+e.message+'，5秒后重试'; current=null; }
+    }else if(!s) tip.textContent='等待上传...';
+    await new Promise(res=>setTimeout(res,5000));
+  }
+})();
+</script>
+</body>
+</html>
