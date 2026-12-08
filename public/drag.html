@@ -49,7 +49,8 @@ async function startWork(){
   statusEl.textContent='已发送开始命令，等待电脑端启动...';
   tip.textContent='等待图片上传...';
   try{
-    await fetchDebug(`${SUPABASE}/storage/v1/object/public_files/captcha/cmd.json`,{
+    // 同名文件无法覆盖(409)，用唯一文件名 cmd_<ms>.json，看门狗取 ts 最新者
+    await fetchDebug(`${SUPABASE}/storage/v1/object/public_files/captcha/cmd_${Date.now()}.json`,{
       method:'POST',
       headers:{'apikey':ANON,'Authorization':'Bearer '+ANON,'Content-Type':'application/json'},
       body:JSON.stringify({action:'start',ts:Date.now()/1000})
