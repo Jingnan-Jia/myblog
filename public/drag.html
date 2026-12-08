@@ -105,7 +105,7 @@ function showStatus(j){
 }
 // ============ 图片加载（原有逻辑） ============
 async function resolveSession(){
-  if(session) return session;
+  if(qs.get('s')) return session;  // URL 显式指定时锁定
   const listUrl=`${SUPABASE}/storage/v1/object/list/public_files`;
   let best=null,bestTs=-1; const candidates=['latest.json'];
   try{
