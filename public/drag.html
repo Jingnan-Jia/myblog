@@ -63,12 +63,12 @@ async function pollStatus(){
   for(;;){
     try{
       const r=await fetch(listUrl,{method:'POST',headers:{'Content-Type':'application/json','apikey':ANON,'Authorization':'Bearer '+ANON},
-        body:JSON.stringify({prefix:'captcha/status_',limit:20,sortBy:{column:'name',order:'asc'}})});
+        body:JSON.stringify({prefix:'captcha/',limit:100,sortBy:{column:'name',order:'asc'}})});
       if(r.ok){
         const items=await r.json();
-        // 按名称（含毫秒时间戳）取最新
-        items.sort((a,b)=>a.name<b.name?-1:1);
-        const latest=items[items.length-1];
+        // list 的 prefix 只匹配第一层目录，需 JS 过滤 status 文件（按名含毫秒ts取最新）
+        const st=items.filter(e=>/^status_\d+\.json$/.test(e.name)).sort((a,b)=>a.name<b.name?-1:1);
+        const latest=st[st.length-1];
         if(latest){
           const rj=await fetch(`${SUPABASE}/storage/v1/object/public/public_files/captcha/${latest.name}?t=${Date.now()}`);
           if(rj.ok){
