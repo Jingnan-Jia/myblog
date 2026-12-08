@@ -1,0 +1,126 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>验证码帧选择</title>
+<style>
+body{background:#222;color:#eee;font-family:sans-serif;text-align:center;margin:0;padding:10px}
+#grid{display:flex;flex-wrap:wrap;gap:8px;justify-content:center}
+.frame{width:220px;cursor:pointer;border:3px solid #555;border-radius:4px}
+.frame img{width:100%;display:block}
+.frame .lbl{font-size:12px;color:#aaa;padding:2px}
+.frame:hover{border-color:#4cf}
+.frame.sel{border-color:#4f4}
+#tip{font-size:18px;color:#4cf;margin:10px}
+#sess{font-size:12px;color:#888;word-break:break-all}
+</style>
+</head>
+<body>
+<div id="sess"></div>
+<h2>点击「拼图缺口对齐」的那一帧</h2>
+<div id="tip">正在加载...</div>
+<div id="grid"></div>
+<script>
+const SUPABASE='https://ivifcynxrdvsuhnxpcds.supabase.co';
+const ANON='sb_publishable_Ise0XJh8cyDWOGl1DLzwbg_0N4FZaxk';
+const qs=new URLSearchParams(location.search);
+let session=qs.get('s')||'';
+const tip=document.getElementById('tip'), grid=document.getElementById('grid'), dbg=document.getElementById('sess');
+let submitted=false;
+function debug(msg){ dbg.textContent='[debug] '+msg; }
+
+async function fetchDebug(url, opts){
+  try{
+    const r=await fetch(url, opts);
+    if(!r.ok) debug('HTTP '+r.status+' <- '+(url.split('/public_files/')[1]||url));
+    return r;
+  }catch(e){ debug('FETCH异常: '+e.message); throw e; }
+}
+
+async function resolveSession(){
+  if(session) return session;
+  const listUrl=`${SUPABASE}/storage/v1/object/list/public_files`;
+  let best=null, bestTs=-1;
+  const candidates=['latest.json'];
+  try{
+    const r=await fetch(listUrl,{method:'POST',headers:{'Content-Type':'application/json','apikey':ANON,'Authorization':'Bearer '+ANON},
+      body:JSON.stringify({prefix:'captcha/',limit:100})});
+    if(r.ok){ (await r.json()).forEach(e=>{ if(/^latest(_\d+)?\.json$/.test(e.name)) candidates.push(e.name); }); }
+  }catch(e){}
+  for(const n of candidates){
+    try{
+      const r=await fetch(`${SUPABASE}/storage/v1/object/public/public_files/captcha/${n}?t=${Date.now()}`);
+      if(r.ok){ const j=await r.json(); if(j.session && (j.ts||0)>bestTs){ bestTs=j.ts||0; best=j.session; } }
+    }catch(e){}
+  }
+  return best;
+}
+
+async function loadManifest(){
+  for(let i=0;i<300;i++){
+    try{
+      const r=await fetchDebug(`${SUPABASE}/storage/v1/object/public/public_files/captcha/${session}/manifest.json?t=${Date.now()}`);
+      if(r.ok) return await r.json();
+    }catch(e){}
+    tip.textContent='等待帧上传... ('+i+')';
+    await new Promise(res=>setTimeout(res,3000));
+  }
+  throw new Error('manifest timeout');
+}
+
+async function loadFrames(manifest){
+  for(const f of manifest.frames){
+    const parts=[];
+    for(let i=1;i<=f.parts;i++){
+      const r=await fetchDebug(`${SUPABASE}/storage/v1/object/public/public_files/captcha/${session}/${f.name}/${String(i).padStart(2,'0')}.part?t=${Date.now()}`);
+      if(!r.ok) throw new Error(f.name+' part '+i+' HTTP '+r.status);
+      parts.push(await r.text());
+    }
+    const bin=atob(parts.join(''));
+    const bytes=new Uint8Array(bin.length);
+    for(let i=0;i<bin.length;i++) bytes[i]=bin.charCodeAt(i);
+    const url=URL.createObjectURL(new Blob([bytes],{type:'image/jpeg'}));
+    const div=document.createElement('div');
+    div.className='frame';
+    div.dataset.idx=f.idx;
+    div.innerHTML=`<img src="${url}"><div class="lbl">帧 ${f.idx}</div>`;
+    div.onclick=()=>pick(div, f.idx);
+    grid.appendChild(div);
+  }
+  tip.textContent='共 '+manifest.frames.length+' 帧，请点击对齐的那一帧';
+}
+
+async function pick(div, idx){
+  if(submitted) return;
+  submitted=true;
+  document.querySelectorAll('.frame').forEach(e=>e.classList.remove('sel'));
+  div.classList.add('sel');
+  tip.textContent='提交中... 帧 '+idx;
+  try{
+    const resp=await fetch(`${SUPABASE}/rest/v1/captcha_clicks`,{
+      method:'POST',
+      headers:{'apikey':ANON,'Authorization':'Bearer '+ANON,'Content-Type':'application/json','Prefer':'return=representation'},
+      body:JSON.stringify({session:session, clicks:[[idx,0]]})
+    });
+    if(resp.ok){ tip.textContent='已提交帧 '+idx+'，可以关闭页面'; }
+    else{ tip.textContent='提交失败 HTTP '+resp.status+'，请再点一次'; submitted=false; }
+  }catch(err){ tip.textContent='网络错误: '+err.message; submitted=false; }
+}
+
+(async()=>{
+  let current=null;
+  for(;;){
+    const s=await resolveSession();
+    if(s && s!==current){
+      current=s; session=s;
+      debug('session: '+s);
+      try{ const m=await loadManifest(); await loadFrames(m); break; }
+      catch(e){ tip.textContent='加载失败: '+e.message+'，5秒后重试'; current=null; grid.innerHTML=''; }
+    }else if(!s){ tip.textContent='等待帧上传...'; }
+    await new Promise(res=>setTimeout(res,5000));
+  }
+})();
+</script>
+</body>
+</html>
