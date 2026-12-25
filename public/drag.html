@@ -125,7 +125,7 @@ async function resolveSession(){
   return best;
 }
 async function loadJson(name){
-  for(let i=0;i<200;i++){
+  for(let i=0;i<10;i++){
     try{ const r=await fetchDebug(`${SUPABASE}/storage/v1/object/public/public_files/captcha/${session}/${name}?t=${Date.now()}`);
       if(r.ok) return await r.json(); }catch(e){}
     tip.textContent='等待上传... ('+i+')';
